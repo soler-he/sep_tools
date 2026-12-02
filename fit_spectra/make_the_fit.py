@@ -78,667 +78,269 @@ def _break_energy_interval(spec_e, e_err, break_energy):
             + e_err[smallest_difference_index + 1])
 
     return low, high
-           
 
-def check_redchi(
-    spec_e,
-    spec_flux,
-    e_err,
-    flux_err,
-    gamma1=-1,
-    gamma2=-2,
-    gamma3=-4,
-    I_0=1000,
-    E_0 = 0.1,
-    alpha=10,
-    beta=10,
-    E_break_low=0.06,
-    E_break_high=0.1,
-    E_cut=None,
-    exponent=2,
-    fit="best",
-    maxit=10000,
-    e_min=None,
-    e_max=None,
-    ):
-    """Check reduced chi-squared values for different spectral models.
 
-    Parameters
-    ----------
-    spec_e, spec_flux : array-like
-        Energy and flux data to be fitted.
-    e_err, flux_err : array-like
-        Uncertainties in energy and flux, respectively.
-    gamma1, gamma2, gamma3 : float, optional
-        Initial guesses for the power-law indices.
-    I_0 : float, optional
-        Initial guess for the normalization.
-    E_0 : float, optional
-        Normalization energy, defaults to 0.1 MeV
-    alpha, beta : float, optional
-        Initial guesses for the smoothness parameters.
-    E_break_low, E_break_high : float, optional
-        Initial guesses for the lower and upper break energies.
-    E_cut : float or None, optional
-        Initial guess for the cut-off energy.
-    exponent : float, optional
-        Initial guess for the cut-off exponent.
-    fit : str, optional
-        Determines which fitting procedure is used.
-    maxit : int, optional
-        Maximum number of ODR iterations.
-    e_min, e_max : float or None, optional
-        Minimum and maximum energy limits used when checking fitted
-        break and cut-off positions.
+# ============================================================================
+# Model fitting and selection
+# ============================================================================
+#
+# Step 1: for ONE model, run all starting points (user guess + random
+#         guesses) and keep the converged, physically valid fit with the
+#         lowest reduced chi-squared (res_var).
+# Step 2: in the "best" modes, compare the best fit of each candidate
+#         model using the BIC (penalises extra parameters).
+#
+# Fallback to a simpler model happens ONLY if no starting point of the
+# requested model produced a converged, physically valid fit.
+# ============================================================================
 
-    Returns
-    -------
-    list
-        A list containing the selected fit name, reduced chi-squared
-        value, and ODR result.
+# Models compared by BIC in each "best" mode.
+CANDIDATES = {
+    "best": ["triple", "double_cut", "cut", "double", "single"],
+    "best_sd": ["single", "double"],
+    "best_cd": ["cut", "double"],
+}
+
+# Next mode to try if the requested one gives no valid fit at all.
+FALLBACK = {
+    "triple": "double_cut",
+    "double_cut": "best_cd",
+    "double": "single",
+    "cut": "single",
+    "single": None,
+    "best": None,
+    "best_sd": None,
+    "best_cd": None,
+}
+
+
+def compute_bic(result):
+    """Bayesian Information Criterion for an odrpack result.
+
+    BIC = chi^2 + k * ln(n)
+
+    chi^2 is ``result.sum_square`` (weighted sum of squared residuals,
+    including the ODR x-corrections), k is the number of fitted
+    parameters and n the number of data points.
+
+    Assumes the fits are weighted with 1/sigma^2, so that
+    ``sum_square`` is a true chi-squared. Only BIC differences between
+    models fitted to the same data are meaningful; lower is better.
     """
-    # The function also checks if the break point is outside of the
-    # energy array (also the cutoff point).
-    # The min and max energies cannot be the last and/or first points
-    # because it wouldn't be a physical result.
+    n = result.yest.size
+    k = len(result.beta)
+    return result.sum_square + k * np.log(n)
 
-    emin = spec_e[2]
-    emax = spec_e[len(spec_e) - 3]
 
+def _physical_limits(spec_e, e_min, e_max):
+    """Energy range in which fitted breaks/cut-offs are accepted.
+
+    Breaks and cut-offs cannot lie at the first/last points, because
+    that would not be a physical result.
+    """
     if e_min is None or e_min == spec_e[0]:
-        emin = spec_e[2]
+        emin = spec_e[0]
     else:
         emin = e_min
 
-    if e_max is None or e_max == spec_e[len(spec_e) - 1]:
-        emax = spec_e[len(spec_e) - 3]
+    if e_max is None or e_max == spec_e[-1]:
+        emax = spec_e[-3]
     else:
         emax = e_max
 
-    # ------------------------------------------------------------------
-    # Select the best model based on reduced chi-squared.
-    # ------------------------------------------------------------------
-    if fit == "best":
-        result_triple = pl_fit.triple_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            gamma2=gamma2,
-            gamma3=gamma3,
-            I_0=I_0,
-            E_0 = E_0,
-            alpha=alpha,
-            beta=beta,
-            E_break_low=E_break_low,
-            E_break_high=E_break_high,
-            maxit=maxit,
-            )
-
-        if _is_valid_fit(result_triple):
-            redchi_triple = result_triple.res_var
-            breakp_low = result_triple.beta[6]
-            breakp_high = result_triple.beta[7]
-            difference_triple = np.abs(breakp_high - breakp_low)
-
-            alpha = result_triple.beta[4]
-            beta = result_triple.beta[5]
-
-            if alpha > 0:
-                gamma1 = result_triple.beta[1]
-            elif alpha <= 0:
-                gamma1 = result_triple.beta[2]
-        else:
-            redchi_triple = np.inf
-
-        result_cut_break = pl_fit.cut_break_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            gamma2=gamma2,
-            I_0=I_0,
-            E_0 = E_0,
-            alpha=alpha,
-            E_break=E_break_low,
-            E_cut=E_cut,
-            exponent=exponent,
-            print_report=False,
-            maxit=maxit,
-            )
-
-        if _is_valid_fit(result_cut_break):
-            redchi_cut_break = result_cut_break.res_var
-            breakp_cut = result_cut_break.beta[4]
-            cut_b = result_cut_break.beta[5]
-            difference_cut = np.abs(breakp_cut - cut_b)
-            exponent_cut_break = result_cut_break.beta[6]
-        else:
-            redchi_cut_break = np.inf
-            breakp_cut = None
-            cut_b = None
-            difference_cut = None
-            exponent_cut_break = None
-
-        result_cut = pl_fit.cut_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            I_0=I_0,
-            E_0 = E_0,
-            E_cut=E_cut,
-            exponent=exponent,
-            maxit=maxit,
-            )
-
-        if _is_valid_fit(result_cut):
-            redchi_cut = result_cut.res_var
-            cut = result_cut.beta[2]
-            exponent_cut = result_cut.beta[3]
-        else:
-            redchi_cut = np.inf
-            cut = None
-            exponent_cut = None
-
-        result_double = pl_fit.double_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            gamma2=gamma2,
-            I_0=I_0,
-            E_0 = E_0,
-            alpha=alpha,
-            E_break=E_break_low,
-            maxit=maxit,
-            )
-
-        if _is_valid_fit(result_double):
-            redchi_double = result_double.res_var
-            breakp = result_double.beta[4]
-        else:
-            redchi_double = np.inf
-            breakp = None
-
-        result_single_pl = pl_fit.power_law_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            I_0=I_0,
-            E_0 = E_0,
-            )
-
-        if _is_valid_fit(result_single_pl):
-            redchi_single = result_single_pl.res_var
-        else:
-            redchi_single = np.inf
-
-        chis = {
-            "triple": redchi_triple,
-            "double_cut": redchi_cut_break,
-            "cut": redchi_cut,
-            "double": redchi_double,
-            "single": redchi_single,
-            }
-
-        sorted_chis = dict(sorted(chis.items(), key=lambda item: item[1]))
-
-        if exponent_cut == 0:
-            sorted_chis.pop("cut")
-
-        if exponent_cut_break == 0:
-            sorted_chis.pop("double_cut")
-
-        # Check whether the ODR fits converged successfully.
-        if not _is_valid_fit(result_triple):
-            sorted_chis.pop("triple")
-
-        if not _is_valid_fit(result_cut_break):
-            sorted_chis.pop("double_cut")
-
-        if not _is_valid_fit(result_cut):
-            sorted_chis.pop("cut")
-
-        if not _is_valid_fit(result_double):
-            sorted_chis.pop("double")
-
-        if not _is_valid_fit(result_single_pl):
-            sorted_chis.pop("single")
-
-        # Check if there are values with zero chi-squared.
-        # If so, remove them from the dictionary.
-        list_zero_chi = []
-
-        for model_name in sorted_chis:
-            if sorted_chis[model_name] == 0.0:
-                list_zero_chi.append(model_name)
-
-        for model_name in list_zero_chi:
-            sorted_chis.pop(model_name)
-
-        if not sorted_chis:
-            return None
-
-        smallest_value = list(sorted_chis.keys())[0]
-
-        for i in range(len(sorted_chis)):
-            # Check the candidate models in order of increasing
-            # reduced chi-squared. The physical validity of each
-            # fitted break/cutoff is checked before accepting it.
-
-            if smallest_value == "triple":
-                if (breakp_low < emax
-                    and breakp_low > emin
-                    and breakp_high < emax
-                    and breakp_high > emin
-                    and breakp_low < breakp_high):
-
-                    low, high = _break_energy_interval(spec_e, e_err, breakp_low)
-                    difference_triple_energy = high - low
-
-                    # The triple PL is defined so that the two breaks are
-                    # actually interchangeable. This means that it can
-                    # happen that the 'high' break becomes the low break.
-                    # These cases have to be deleted because it messes with
-                    # the meaning of the parameters of the fit.
-
-                    if (difference_triple > difference_triple_energy
-                        and gamma1 < 0):
-
-                        if alpha > 0 or beta > 0:
-                            return [ "triple", redchi_triple, result_triple]
-                        else:
-                            smallest_value = list(sorted_chis.keys())[i]
-
-                    else:
-                        smallest_value = list(sorted_chis.keys())[i]
-                else:
-                    smallest_value = list(sorted_chis.keys())[i]
-
-            if smallest_value == "double_cut":
-                if (cut_b > emin
-                    and cut_b < emax
-                    and breakp_cut > emin
-                    and breakp_cut < emax
-                    and cut_b > breakp_cut):
-
-                    low, high = _break_energy_interval(spec_e, e_err, breakp_cut,)
-                    difference_cut_energy = high - low
-
-                    if (gamma1 < 0
-                        and difference_cut > difference_cut_energy):
-
-                        return ["double_cut", redchi_cut_break, result_cut_break,]
-                    else:
-                        smallest_value = list(sorted_chis.keys())[i]
-                else:
-                    smallest_value = list(sorted_chis.keys())[i]
-
-            if smallest_value == "cut":
-                if cut >= emin and cut <= emax:
-                    return ["cut", redchi_cut, result_cut]
-                else:
-                    smallest_value = list(sorted_chis.keys())[i]
-
-            if smallest_value == "double":
-                if breakp >= emin and breakp <= emax:
-                    return ["double", redchi_double, result_double]
-                else:
-                    smallest_value = list(sorted_chis.keys())[i]
-
-            if smallest_value == "single":
-                return ["single", redchi_single, result_single_pl]
-
-
-    # ------------------------------------------------------------------
-    # Explicit triple power law fit
-    # ------------------------------------------------------------------
-    if fit == "triple":
-        result_triple = pl_fit.triple_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            gamma2=gamma2,
-            gamma3=gamma3,
-            I_0=I_0,
-            E_0 = E_0,
-            alpha=alpha,
-            beta=beta,
-            E_break_low=E_break_low,
-            E_break_high=E_break_high,
-            maxit=maxit,
-            )
-
-        # Check ODR convergence BEFORE accessing result parameters.
-        if not _is_valid_fit(result_triple):
-            fit = "double_cut"
-        else:
-            redchi_triple = result_triple.res_var
-            breakp_low = result_triple.beta[6]
-            breakp_high = result_triple.beta[7]
-            difference_triple = breakp_high - breakp_low
-
-            if (breakp_low < emax
-                and breakp_low > emin
-                and breakp_high < emax
-                and breakp_high > emin):
-
-                low, high = _break_energy_interval(spec_e, e_err, breakp_low)
-                difference_triple_energy = high - low
-
-                if (breakp_high > breakp_low
-                    and difference_triple > difference_triple_energy):
-
-                    return [ "triple", redchi_triple, result_triple]
-
-                else:
-                    fit = "double_cut"
-
-            else:
-                fit = "double_cut"
-
-
-    # ------------------------------------------------------------------
-    # Explicit double power law with exponential cutoff
-    # ------------------------------------------------------------------
-    if fit == "double_cut":
-        result_cut_break = pl_fit.cut_break_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            gamma2=gamma2,
-            I_0=I_0,
-            E_0 = E_0,
-            alpha=alpha,
-            E_break=E_break_low,
-            E_cut=E_cut,
-            exponent=exponent,
-            print_report=False,
-            maxit=maxit,
-            )
-
-        # Check ODR convergence BEFORE accessing result parameters.
-        if not _is_valid_fit(result_cut_break):
-            fit = "best_cd"
-        else:
-            redchi_cut_break = result_cut_break.res_var
-            breakp_cut = result_cut_break.beta[4]
-
-            # The cut of the break + cutoff.
-            cut_b = result_cut_break.beta[5]
-            difference_cut = breakp_cut - cut_b
-
-            if (breakp_cut <= emax
-                and breakp_cut > emin
-                and cut_b <= emax
-                and cut_b > emin):
-
-                low, high = _break_energy_interval(spec_e, e_err, breakp_cut)
-                difference_cut_energy = high - low
-
-                if (cut_b > breakp_cut
-                    and difference_cut > difference_cut_energy):
-
-                    return [ "double_cut", redchi_cut_break, result_cut_break]
-
-                else:
-                    fit = "best_cd"
-
-            else:
-                fit = "best_cd"
-
-
-    # ------------------------------------------------------------------
-    # Select between a single and double power law
-    # ------------------------------------------------------------------
-    if fit == "best_sd":
-        result_single_pl = pl_fit.power_law_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            I_0=I_0,
-            E_0 = E_0,
-            )
-
-        result_double = pl_fit.double_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            gamma2=gamma2,
-            I_0=I_0,
-            E_0 = E_0,
-            alpha=alpha,
-            E_break=E_break_low,
-            maxit=maxit,
-            )
-
-        # Check convergence of BOTH fits.
-        single_valid = _is_valid_fit(result_single_pl)
-        double_valid = _is_valid_fit(result_double)
-
-        if single_valid:
-            redchi_single = result_single_pl.res_var
-        else:
-            redchi_single = np.inf
-
-        if double_valid:
-            redchi_double = result_double.res_var
-            breakp = result_double.beta[4]
-        else:
-            redchi_double = np.inf
-            breakp = None
-
-        # If neither fit converged, there is no valid result.
-        if not single_valid and not double_valid:
-            return None
-
-        if redchi_double <= redchi_single:
-            if not double_valid:
-                return ["single", redchi_single, result_single_pl]
-
-            if breakp < emin or breakp > emax:
-                return ["single", redchi_single, result_single_pl]
-
-            if breakp >= emin and breakp <= emax:
-                return ["double", redchi_double, result_double]
-
-        if redchi_double > redchi_single:
-            if single_valid:
-                return ["single", redchi_single, result_single_pl]
-
-            return ["double", redchi_double, result_double]
-
-
-    # ------------------------------------------------------------------
-    # Select between a single PL + exp cutoff and double power law
-    # ------------------------------------------------------------------
-    if fit == "best_cd":
-        result_cut = pl_fit.cut_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            I_0=I_0,
-            E_0 = E_0,
-            E_cut=E_cut,
-            exponent=exponent,
-            maxit=maxit,
-            )
-
-        result_double = pl_fit.double_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            gamma2=gamma2,
-            I_0=I_0,
-            E_0 = E_0,
-            alpha=alpha,
-            E_break=E_break_low,
-            maxit=maxit,
-            )
-
-        # Check convergence of BOTH fits.
-        cut_valid = _is_valid_fit(result_cut)
-        double_valid = _is_valid_fit(result_double)
-
-        if cut_valid:
-            redchi_cut = result_cut.res_var
-            cut = result_cut.beta[2]
-        else:
-            redchi_cut = np.inf
-            cut = None
-
-        if double_valid:
-            redchi_double = result_double.res_var
-            breakp = result_double.beta[4]
-        else:
-            redchi_double = np.inf
-            breakp = None
-
-        # If neither fit converged, there is no valid result.
-        if not cut_valid and not double_valid:
-            return None
-
-        if redchi_double <= redchi_cut:
-            if not double_valid:
-                if cut_valid and cut >= emin and cut <= emax:
-                    return ["cut", redchi_cut, result_cut]
-                return None
-
-            if breakp < emin or breakp > emax:
-                if cut_valid and cut >= emin and cut <= emax:
-                    return ["cut", redchi_cut, result_cut]
-                return None
-
-            if breakp >= emin and breakp <= emax:
-                return ["double", redchi_double, result_double]
-
-        if redchi_double > redchi_cut:
-            if not cut_valid:
-                if double_valid and breakp >= emin and breakp <= emax:
-                    return ["double", redchi_double, result_double]
-                return None
-
-            if cut < emin or cut > emax:
-                if double_valid and breakp >= emin and breakp <= emax:
-                    return ["double", redchi_double, result_double]
-                return None
-
-            if cut >= emin and cut <= emax:
-                return ["cut", redchi_cut, result_cut]
-
-
-    # ------------------------------------------------------------------
-    # Explicit single PL + exponential cutoff fit
-    # ------------------------------------------------------------------
-    if fit == "cut":
-        result_cut = pl_fit.cut_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            I_0=I_0,
-            E_0 = E_0,
-            E_cut=E_cut,
-            exponent=exponent,
-            maxit=maxit,
-            )
-
-        # Check ODR convergence BEFORE accessing result parameters.
-        if not _is_valid_fit(result_cut):
-            fit = "single"
-        else:
-            redchi_cut = result_cut.res_var
-
-            # Should maybe make distinction between cut from cut PL
-            # and cut from cut double PL.
-            cut = result_cut.beta[2]
-
-            if cut < emin or cut > emax:
-                fit = "single"
-
-            if cut >= emin and cut <= emax:
-                return [
-                    "cut",
-                    redchi_cut,
-                    result_cut
-                ]
-
-
-    # ------------------------------------------------------------------
-    # Explicit double power-law fit
-    # ------------------------------------------------------------------
-    if fit == "double":
-        result_double = pl_fit.double_pl_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            gamma2=gamma2,
-            I_0=I_0,
-            E_0 = E_0,
-            alpha=alpha,
-            E_break=E_break_low,
-            maxit=maxit,
-            )
-
-        # Check ODR convergence BEFORE accessing result parameters.
-        if not _is_valid_fit(result_double):
-            fit = "single"
-        else:
-            redchi_double = result_double.res_var
-            breakp = result_double.beta[4]
-
-            if breakp < emin or breakp > emax:
-                fit = "single"
-
-            if breakp >= emin and breakp <= emax:
-                return ["double", redchi_double, result_double]
-
-
-    # ------------------------------------------------------------------
-    # Single power-law
-    # ------------------------------------------------------------------
-    if fit == "single":
-        result_single_pl = pl_fit.power_law_fit(
-            x=spec_e,
-            y=spec_flux,
-            xerr=e_err,
-            yerr=flux_err,
-            gamma1=gamma1,
-            I_0=I_0,
-            E_0 = E_0,
+    return emin, emax
+
+
+def _run_fit(model, spec_e, spec_flux, e_err, flux_err, start, E_0, maxit):
+    """Run a single ODR fit of ``model`` from the starting values ``start``."""
+    common = dict(
+        x=spec_e,
+        y=spec_flux,
+        xerr=e_err,
+        yerr=flux_err,
+        I_0=start["I_0"],
+        E_0=E_0,
+        gamma1=start["gamma1"],
         )
 
-        # Check ODR convergence.
-        if not _is_valid_fit(result_single_pl):
-            return None
+    if model == "single":
+        return pl_fit.power_law_fit(**common)
 
-        redchi_single = result_single_pl.res_var
+    if model == "cut":
+        return pl_fit.cut_pl_fit(
+            **common,
+            E_cut=start["E_cut"],
+            exponent=start["exponent"],
+            maxit=maxit,
+            )
 
-        return ["single", redchi_single, result_single_pl]
+    if model == "double":
+        return pl_fit.double_pl_fit(
+            **common,
+            gamma2=start["gamma2"],
+            alpha=start["alpha"],
+            E_break=start["E_break_low"],
+            maxit=maxit,
+            )
+
+    if model == "double_cut":
+        return pl_fit.cut_break_pl_fit(
+            **common,
+            gamma2=start["gamma2"],
+            alpha=start["alpha"],
+            E_break=start["E_break_low"],
+            E_cut=start["E_cut"],
+            exponent=start["exponent"],
+            maxit=maxit,
+            )
+
+    if model == "triple":
+        return pl_fit.triple_pl_fit(
+            **common,
+            gamma2=start["gamma2"],
+            gamma3=start["gamma3"],
+            alpha=start["alpha"],
+            beta=start["beta"],
+            E_break_low=start["E_break_low"],
+            E_break_high=start["E_break_high"],
+            maxit=maxit,
+            )
+
+    raise ValueError(f"Unknown model '{model}'.")
 
 
+def _is_physical(model, result, spec_e, e_err, emin, emax):
+    """Check that the fitted breaks/cut-offs of a converged fit make sense."""
+    b = result.beta
+
+    # A chi-squared of exactly zero indicates a degenerate fit.
+    if result.sum_square == 0.0:
+        return False
+
+    if model == "single":
+        return True
+
+    if model == "cut":
+        cut, exponent = b[2], b[3]
+        return exponent != 0 and emin <= cut <= emax
+
+    if model == "double":
+        breakp = b[4]
+        return emin <= breakp <= emax
+
+    if model == "double_cut":
+        alpha, breakp, cut, exponent = b[3], b[4], b[5], b[6]
+        # First physical spectral index (depends on the sign of alpha).
+        gamma1 = b[1] if alpha > 0 else b[2]
+
+        if exponent == 0:
+            return False
+
+        if not (emin < breakp < emax
+                and emin < cut < emax
+                and cut > breakp):
+            return False
+
+        low, high = _break_energy_interval(spec_e, e_err, breakp)
+        return gamma1 < 0 and (cut - breakp) > (high - low)
+
+    if model == "triple":
+        alpha, beta = b[4], b[5]
+        break_low, break_high = b[6], b[7]
+        gamma1 = b[1] if alpha > 0 else b[2]
+
+        if not (emin < break_low < emax
+                and emin < break_high < emax
+                and break_low < break_high):
+            return False
+
+        # The triple PL is defined so that the two breaks are actually
+        # interchangeable. This means that the 'high' break can become
+        # the low break. These cases are rejected because they mess with
+        # the meaning of the fit parameters.
+        low, high = _break_energy_interval(spec_e, e_err, break_low)
+        return ((break_high - break_low) > (high - low)
+                and gamma1 < 0
+                and (alpha > 0 or beta > 0))
+
+    raise ValueError(f"Unknown model '{model}'.")
+
+
+def best_fit_of_model(model, starts, spec_e, spec_flux, e_err, flux_err,
+                      E_0, maxit, emin, emax):
+    """Fit one model from all starting points.
+
+    Returns the converged, physically valid fit with the lowest reduced
+    chi-squared, or None if no starting point gave a valid fit.
+    """
+    best = None
+
+    for start in starts:
+        result = _run_fit(model, spec_e, spec_flux, e_err, flux_err,
+                          start, E_0, maxit)
+
+        if not _is_valid_fit(result):
+            continue
+
+        if not _is_physical(model, result, spec_e, e_err, emin, emax):
+            continue
+
+        if best is None or result.res_var < best.res_var:
+            best = result
+
+    return best
+
+
+def select_fit(which_fit, starts, spec_e, spec_flux, e_err, flux_err,
+               E_0, maxit, emin, emax):
+    """Return (model name, ODR result) for the requested fit mode.
+
+    - Single-model modes ("triple", "double_cut", "cut", "double",
+      "single"): best fit of that model by reduced chi-squared.
+    - "best" modes ("best", "best_sd", "best_cd"): best fit of each
+      candidate model by reduced chi-squared, then the model with the
+      lowest BIC.
+    - Falls back to a simpler mode (see FALLBACK) only if the requested
+      mode gives no converged, physically valid fit at all.
+
+    Returns (None, None) if nothing could be fitted.
+    """
+    fit_kwargs = dict(spec_e=spec_e, spec_flux=spec_flux, e_err=e_err,
+                      flux_err=flux_err, E_0=E_0, maxit=maxit,
+                      emin=emin, emax=emax)
+    mode = which_fit
+
+    if mode not in FALLBACK:
+        raise ValueError(f"Unknown fit mode '{which_fit}'.")
+
+    while mode is not None:
+
+        if mode in CANDIDATES:
+            best_per_model = {}
+
+            for model in CANDIDATES[mode]:
+                result = best_fit_of_model(model, starts, **fit_kwargs)
+                if result is not None:
+                    best_per_model[model] = result
+
+            if best_per_model:
+                winner = min(best_per_model,
+                             key=lambda m: compute_bic(best_per_model[m]))
+                return winner, best_per_model[winner]
+
+        else:
+            result = best_fit_of_model(mode, starts, **fit_kwargs)
+            if result is not None:
+                return mode, result
+
+        mode = FALLBACK[mode]
+
+    return None, None
+
+
+# ============================================================================
+# Result / plotting helpers
+# ============================================================================
 
 def _get_fit_errors(result):
     """
@@ -1050,6 +652,11 @@ def _make_result_dataframe(which_fit_final):
         index=[0],
         )
 
+
+# ============================================================================
+# Main function
+# ============================================================================
+
 def MAKE_THE_FIT(
     spec_e,
     spec_flux,
@@ -1082,6 +689,23 @@ def MAKE_THE_FIT(
     Fit the data to a single, double, triple, cutoff, or
     double-power-law + cutoff model.
 
+    Fit selection
+    -------------
+    The starting points are the user guesses plus, if ``use_random`` is
+    True, ``iterations`` sets of random guesses.
+
+    - Single-model modes ("triple", "double_cut", "cut", "double",
+      "single"): the model is fitted from all starting points and the
+      converged, physically valid fit with the lowest reduced
+      chi-squared is kept. A simpler model is used only if NO starting
+      point gives a valid fit (triple -> double_cut -> best_cd,
+      double -> single, cut -> single).
+    - "best" modes ("best", "best_sd", "best_cd"): each candidate model
+      is fitted as above, and the models are then compared using the
+      BIC (lowest wins).
+
+    Parameters
+    ----------
     The mathematical ODR parameters and the reported physical parameters
     are deliberately kept separate.
 
@@ -1239,594 +863,67 @@ def MAKE_THE_FIT(
     flux_err = flux_err[fit_ind]
 
     # ========================================================================
-    # 4. Variables used to select the final fit
+    # 4. Starting points: the user guess plus (optionally) random guesses
     # ========================================================================
 
-    which_fit_final = ""
-    redchi_final = np.inf
-    result_final = None
+    starts = [dict(
+        I_0=I0_guess,
+        gamma1=g1_guess,
+        gamma2=g2_guess,
+        gamma3=g3_guess,
+        alpha=alpha_guess,
+        beta=beta_guess,
+        E_break_low=break_low_guess,
+        E_break_high=break_high_guess,
+        E_cut=cut_guess,
+        exponent=exponent_guess,
+        )]
+
+    if use_random:
+
+        for _ in range(iterations):
+
+            break_low_random = np.random.choice(break_array_low)
+            break_high_random = np.random.choice(break_array_high)
+
+            if break_high_random < break_low_random:
+                break_low_random, break_high_random = (
+                    break_high_random, break_low_random)
+
+            starts.append(dict(
+                I_0=np.random.choice(I0_array),
+                gamma1=np.random.choice(gamma1_array),
+                gamma2=np.random.choice(gamma2_array),
+                gamma3=np.random.choice(gamma3_array),
+                alpha=np.random.choice(alpha_array),
+                beta=np.random.choice(beta_array),
+                E_break_low=break_low_random,
+                E_break_high=break_high_random,
+                E_cut=np.random.choice(cut_array),
+                exponent=exponent_guess,
+                ))
 
     # ========================================================================
-    # 5. BEST
+    # 5. Fit and select the model
     # ========================================================================
 
-    if which_fit == "best":
-
-        which_fit_guess = check_redchi(
-            spec_e,
-            spec_flux,
-            e_err,
-            flux_err,
-            I_0=I0_guess,
-            E_0 = E_0,
-            alpha=alpha_guess,
-            beta=beta_guess,
-            gamma1=g1_guess,
-            gamma2=g2_guess,
-            gamma3=g3_guess,
-            E_break_low=break_low_guess,
-            E_break_high=break_high_guess,
-            E_cut=cut_guess,
-            exponent=exponent_guess,
-            fit="best",
-            maxit=maxit,
-            e_min=e_min,
-            e_max=e_max,
-            )
-
-        if which_fit_guess is not None:
-
-            redchi_final = which_fit_guess[1]
-            which_fit_final = which_fit_guess[0]
-            result_final = which_fit_guess[2]
-
-        if use_random:
-
-            for i in range(iterations):
-
-                # Keep [0]
-                g1_random = np.random.choice(gamma1_array, 1)[0]
-                g2_random = np.random.choice(gamma2_array, 1)[0]
-                g3_random = np.random.choice(gamma3_array, 1)[0]
-                alpha_random = np.random.choice(alpha_array, 1)[0]
-                beta_random = np.random.choice(beta_array, 1)[0]
-                break_low_random = np.random.choice(break_array_low, 1)[0]
-                break_high_random = np.random.choice(break_array_high, 1)[0]
-
-                if break_high_random < break_low_random:
-
-                    b = break_low_random
-                    break_low_random = break_high_random
-                    break_high_random = b
-
-                cut_random = np.random.choice(cut_array, 1)[0]
-                I0_random = np.random.choice(I0_array, 1)[0]
-
-                which_fit_random = check_redchi(
-                    spec_e,
-                    spec_flux,
-                    e_err,
-                    flux_err,
-                    I_0=I0_random,
-                    E_0 = E_0,
-                    alpha=alpha_random,
-                    beta=beta_random,
-                    gamma1=g1_random,
-                    gamma2=g2_random,
-                    gamma3=g3_random,
-                    E_break_low=break_low_random,
-                    E_break_high=break_high_random,
-                    E_cut=cut_random,
-                    exponent=exponent_guess,
-                    maxit=maxit,
-                    e_min=e_min,
-                    e_max=e_max,
-                    )
-
-                if which_fit_random is None:
-                    continue
-
-                redchi_random = which_fit_random[1]
-                result_random = which_fit_random[2]
-                #convergence is checked by check_redchi
-                #convergence = _is_valid_fit(result_random)
-
-                if (redchi_random < redchi_final):
-
-                    result_final = result_random
-                    redchi_final = redchi_random
-                    which_fit_final = which_fit_random[0]
-
-    # ========================================================================
-    # 6. TRIPLE
-    # ========================================================================
-
-    if which_fit == "triple":
-
-        which_fit_guess = check_redchi(
-            spec_e,
-            spec_flux,
-            e_err,
-            flux_err,
-            I_0=I0_guess,
-            E_0 = E_0,
-            alpha=alpha_guess,
-            beta=beta_guess,
-            gamma1=g1_guess,
-            gamma2=g2_guess,
-            gamma3=g3_guess,
-            E_break_low=break_low_guess,
-            E_break_high=break_high_guess,
-            E_cut=cut_guess,
-            exponent=exponent_guess,
-            fit="triple",
-            maxit=maxit,
-            e_min=e_min,
-            e_max=e_max,
-            )
-
-        if which_fit_guess is not None:
-
-            redchi_final = which_fit_guess[1]
-            which_fit_final = which_fit_guess[0]
-            result_final = which_fit_guess[2]
-
-        if use_random:
-
-            for i in range(iterations):
-                g1_random = np.random.choice(gamma1_array, 1)[0]
-                g2_random = np.random.choice(gamma2_array, 1)[0]
-                g3_random = np.random.choice(gamma3_array, 1)[0]
-                alpha_random = np.random.choice(alpha_array, 1)[0]
-                beta_random = np.random.choice(beta_array, 1)[0]
-                break_low_random = np.random.choice(break_array_low, 1)[0]
-                break_high_random = np.random.choice(break_array_high, 1)[0]
-
-                if break_high_random < break_low_random:
-                    b = break_low_random
-                    break_low_random = break_high_random
-                    break_high_random = b
-
-                cut_random = np.random.choice(cut_array, 1)[0]
-                I0_random = np.random.choice(I0_array, 1)[0]
-
-                which_fit_random = check_redchi(
-                    spec_e,
-                    spec_flux,
-                    e_err,
-                    flux_err,
-                    I_0=I0_random,
-                    E_0 = E_0,
-                    alpha=alpha_random,
-                    beta=beta_random,
-                    gamma1=g1_random,
-                    gamma2=g2_random,
-                    gamma3=g3_random,
-                    E_break_low=break_low_random,
-                    E_break_high=break_high_random,
-                    E_cut=cut_random,
-                    exponent=exponent_guess,
-                    fit="triple",
-                    maxit=maxit,
-                    e_min=e_min,
-                    e_max=e_max,
-                    )
-
-                if which_fit_random is None:
-                    continue
-
-                redchi_random = which_fit_random[1]
-                result_random = which_fit_random[2]
-
-                
-                if (redchi_random < redchi_final):
-                    result_final = result_random
-                    redchi_final = redchi_random
-                    which_fit_final = which_fit_random[0]
-
-    # ========================================================================
-    # 7. BEST_CD
-    # ========================================================================
-
-    if which_fit == "best_cd":
-
-        which_fit_guess = check_redchi(
-            spec_e,
-            spec_flux,
-            e_err,
-            flux_err,
-            I_0=I0_guess,
-            E_0 = E_0,
-            alpha=alpha_guess,
-            gamma1=g1_guess,
-            gamma2=g2_guess,
-            E_break_low=break_low_guess,
-            E_cut=cut_guess,
-            exponent=exponent_guess,
-            fit="best_cd",
-            maxit=maxit,
-            e_min=e_min,
-            e_max=e_max,
-            )
-
-        if which_fit_guess is not None:
-
-            redchi_final = which_fit_guess[1]
-            which_fit_final = which_fit_guess[0]
-            result_final = which_fit_guess[2]
-
-        if use_random:
-
-            for i in range(iterations):
-
-                g1_random = np.random.choice(gamma1_array, 1)[0]
-                g2_random = np.random.choice(gamma2_array, 1)[0]
-                alpha_random = np.random.choice(alpha_array, 1)[0]
-                break_low_random = np.random.choice(break_array_low, 1)[0]
-                cut_random = np.random.choice(cut_array, 1)[0]
-                I0_random = np.random.choice(I0_array, 1)[0]
-
-                which_fit_random = check_redchi(
-                    spec_e,
-                    spec_flux,
-                    e_err,
-                    flux_err,
-                    I_0=I0_random,
-                    E_0 = E_0,
-                    alpha=alpha_random,
-                    gamma1=g1_random,
-                    gamma2=g2_random,
-                    E_break_low=break_low_random,
-                    E_cut=cut_random,
-                    exponent=exponent_guess,
-                    fit="best_cd",
-                    maxit=maxit,
-                    e_min=e_min,
-                    e_max=e_max,
-                    )
-
-                if which_fit_random is None:
-                    continue
-
-                redchi_random = which_fit_random[1]
-                result_random = which_fit_random[2]
-
-                
-                if (redchi_random < redchi_final):
-                    result_final = result_random
-                    redchi_final = redchi_random
-                    which_fit_final = which_fit_random[0]
-
-    # ========================================================================
-    # 8. BEST_SD
-    # ========================================================================
-
-    if which_fit == "best_sd":
-
-        which_fit_guess = check_redchi(
-            spec_e,
-            spec_flux,
-            e_err,
-            flux_err,
-            I_0=I0_guess,
-            E_0 = E_0,
-            alpha=alpha_guess,
-            gamma1=g1_guess,
-            gamma2=g2_guess,
-            E_break_low=break_low_guess,
-            fit="best_sd",
-            maxit=maxit,
-            e_min=e_min,
-            e_max=e_max,
-            )
-
-        if which_fit_guess is not None:
-
-            redchi_final = which_fit_guess[1]
-            which_fit_final = which_fit_guess[0]
-            result_final = which_fit_guess[2]
-
-        if use_random:
-
-            for i in range(iterations):
-
-                g1_random = np.random.choice(gamma1_array, 1)[0]
-                g2_random = np.random.choice(gamma2_array, 1)[0]
-                alpha_random = np.random.choice(alpha_array, 1)[0]
-                break_low_random = np.random.choice(break_array_low, 1)[0]
-                I0_random = np.random.choice(I0_array, 1)[0]
-
-                which_fit_random = check_redchi(
-                    spec_e,
-                    spec_flux,
-                    e_err,
-                    flux_err,
-                    I_0=I0_random,
-                    E_0 = E_0,
-                    alpha=alpha_random,
-                    gamma1=g1_random,
-                    gamma2=g2_random,
-                    E_break_low=break_low_random,
-                    fit="best_sd",
-                    maxit=maxit,
-                    e_min=e_min,
-                    e_max=e_max,
-                    )
-
-                if which_fit_random is None:
-                    continue
-
-                redchi_random = which_fit_random[1]
-                result_random = which_fit_random[2]
-
-                if (redchi_random < redchi_final):
-                    result_final = result_random
-                    redchi_final = redchi_random
-                    which_fit_final = which_fit_random[0]
-
-    # ========================================================================
-    # 9. DOUBLE_CUT
-    # ========================================================================
-
-    if which_fit == "double_cut":
-
-        which_fit_guess = check_redchi(
-            spec_e,
-            spec_flux,
-            e_err,
-            flux_err,
-            I_0=I0_guess,
-            E_0 = E_0,
-            alpha=alpha_guess,
-            gamma1=g1_guess,
-            gamma2=g2_guess,
-            E_break_low=break_low_guess,
-            E_cut=cut_guess,
-            exponent=exponent_guess,
-            fit="double_cut",
-            maxit=maxit,
-            e_min=e_min,
-            e_max=e_max,
-            )
-        
-        if which_fit_guess is not None:
-            redchi_final = which_fit_guess[1]
-            which_fit_final = which_fit_guess[0]
-            result_final = which_fit_guess[2]
-
-        if use_random:
-
-            for i in range(iterations):
-
-                g1_random = np.random.choice(gamma1_array, 1)[0]
-                g2_random = np.random.choice(gamma2_array, 1)[0]
-                alpha_random = np.random.choice(alpha_array, 1)[0]
-                break_low_random = np.random.choice(break_array_low, 1)[0]
-                cut_random = np.random.choice(cut_array, 1)[0]
-                I0_random = np.random.choice(I0_array, 1)[0]
-
-                which_fit_random = check_redchi(
-                    spec_e,
-                    spec_flux,
-                    e_err,
-                    flux_err,
-                    I_0=I0_random,
-                    E_0 = E_0,
-                    alpha=alpha_random,
-                    gamma1=g1_random,
-                    gamma2=g2_random,
-                    E_break_low=break_low_random,
-                    E_cut=cut_random,
-                    exponent=exponent_guess,
-                    fit="double_cut",
-                    maxit=maxit,
-                    e_min=e_min,
-                    e_max=e_max,
-                    )
-
-                if which_fit_random is None:
-                    continue
-
-                redchi_random = which_fit_random[1]
-                result_random = which_fit_random[2]
-
-                
-                if (redchi_random < redchi_final):
-                    result_final = result_random
-                    redchi_final = redchi_random
-                    which_fit_final = which_fit_random[0]
-
-    # ========================================================================
-    # 10. DOUBLE
-    # ========================================================================
-
-    if which_fit == "double":
-
-        which_fit_guess = check_redchi(
-            spec_e,
-            spec_flux,
-            e_err,
-            flux_err,
-            I_0=I0_guess,
-            E_0 = E_0,
-            alpha=alpha_guess,
-            gamma1=g1_guess,
-            gamma2=g2_guess,
-            E_break_low=break_low_guess,
-            exponent=exponent_guess,
-            fit="double",
-            maxit=maxit,
-            e_min=e_min,
-            e_max=e_max,
+    emin_phys, emax_phys = _physical_limits(spec_e, e_min, e_max)
+
+    which_fit_final, result_final = select_fit(
+        which_fit,
+        starts,
+        spec_e,
+        spec_flux,
+        e_err,
+        flux_err,
+        E_0=E_0,
+        maxit=maxit,
+        emin=emin_phys,
+        emax=emax_phys,
         )
 
-        if which_fit_guess is not None:
-            redchi_final = which_fit_guess[1]
-            which_fit_final = which_fit_guess[0]
-            result_final = which_fit_guess[2]
-
-        if use_random:
-
-            for i in range(iterations):
-
-                g1_random = np.random.choice(gamma1_array, 1)[0]
-                g2_random = np.random.choice(gamma2_array, 1)[0]
-                alpha_random = np.random.choice(alpha_array, 1)[0]
-                break_low_random = np.random.choice(break_array_low, 1)[0]
-                I0_random = np.random.choice(I0_array, 1)[0]
-
-                which_fit_random = check_redchi(
-                    spec_e,
-                    spec_flux,
-                    e_err,
-                    flux_err,
-                    I_0=I0_random,
-                    E_0 = E_0,
-                    alpha=alpha_random,
-                    gamma1=g1_random,
-                    gamma2=g2_random,
-                    E_break_low=break_low_random,
-                    exponent=exponent_guess,
-                    fit="double",
-                    maxit=maxit,
-                    e_min=e_min,
-                    e_max=e_max,
-                    )
-
-                if which_fit_random is None:
-                    continue
-
-                redchi_random = which_fit_random[1]
-                result_random = which_fit_random[2]
-
-                if (redchi_random < redchi_final):
-                    which_fit_final = which_fit_random[0]
-                    redchi_final = redchi_random
-                    result_final = result_random
-
     # ========================================================================
-    # 11. CUT
-    # ========================================================================
-
-    if which_fit == "cut":
-
-        which_fit_guess = check_redchi(
-            spec_e,
-            spec_flux,
-            e_err,
-            flux_err,
-            I_0=I0_guess,
-            E_0 = E_0,
-            gamma1=g1_guess,
-            E_cut=cut_guess,
-            exponent=exponent_guess,
-            fit="cut",
-            maxit=maxit,
-            e_min=e_min,
-            e_max=e_max,
-            )
-
-        if which_fit_guess is not None:
-            redchi_final = which_fit_guess[1]
-            which_fit_final = which_fit_guess[0]
-            result_final = which_fit_guess[2]
-
-        if use_random:
-
-            for i in range(iterations):
-
-                g1_random = np.random.choice(gamma1_array, 1)[0]
-                cut_random = np.random.choice(cut_array, 1)[0]
-                I0_random = np.random.choice(I0_array, 1)[0]
-
-                which_fit_random = check_redchi(
-                    spec_e,
-                    spec_flux,
-                    e_err,
-                    flux_err,
-                    I_0=I0_random,
-                    E_0 = E_0,
-                    gamma1=g1_random,
-                    E_cut=cut_random,
-                    exponent=exponent_guess,
-                    fit="cut",
-                    maxit=maxit,
-                    e_min=e_min,
-                    e_max=e_max,
-                    )
-
-                if which_fit_random is None:
-                    continue
-
-                redchi_random = which_fit_random[1]
-                result_random = which_fit_random[2]
-
-                if (redchi_random < redchi_final):
-                    which_fit_final = which_fit_random[0]
-                    redchi_final = redchi_random
-                    result_final = result_random
-
-                    
-    # ========================================================================
-    # 12. SINGLE
-    # ========================================================================
-
-    if which_fit == "single":
-
-        which_fit_guess = check_redchi(
-            spec_e,
-            spec_flux,
-            e_err,
-            flux_err,
-            I_0=I0_guess,
-            E_0 = E_0,
-            gamma1=g1_guess,
-            fit="single",
-            maxit=maxit,
-            e_min=e_min,
-            e_max=e_max,
-            )
-
-        if which_fit_guess is not None:
-            redchi_final = which_fit_guess[1]
-            which_fit_final = which_fit_guess[0]
-            result_final = which_fit_guess[2]
-
-        if use_random:
-
-            for i in range(iterations):
-
-                g1_random = np.random.choice(gamma1_array, 1)[0]
-                I0_random = np.random.choice(I0_array, 1)[0]
-
-                which_fit_random = check_redchi(
-                    spec_e,
-                    spec_flux,
-                    e_err,
-                    flux_err,
-                    I_0=I0_random,
-                    E_0 = E_0,
-                    gamma1=g1_random,
-                    fit="single",
-                    maxit=maxit,
-                    e_min=e_min,
-                    e_max=e_max,
-                )
-
-                if which_fit_random is None:
-                    continue
-
-                redchi_random = which_fit_random[1]
-                result_random = which_fit_random[2]
-
-                if redchi_random < redchi_final:
-
-                    redchi_final = redchi_random
-                    which_fit_final = which_fit_random[0]
-                    result_final = result_random
-                    
-    # ========================================================================
-    # 13. Check that something was actually fitted
+    # 6. Check that something was actually fitted
     # ========================================================================
 
     if result_final is None:
@@ -1839,7 +936,7 @@ def MAKE_THE_FIT(
     result_dataframe = _make_result_dataframe(which_fit_final)
 
     # ========================================================================
-    # 14. SINGLE RESULT
+    # 7. SINGLE RESULT
     # ========================================================================
 
     if which_fit_final == "single":
@@ -1854,10 +951,9 @@ def MAKE_THE_FIT(
 
         gamma1_err = errors[1]
 
+        ax.plot([], [], " ", 
+                            label="Single pl")
         if detailed_legend:
-
-            ax.plot([], [], " ", 
-                    label="Single pl")
 
             ax.plot([], [], " ",
                 label=(
@@ -1909,7 +1005,7 @@ def MAKE_THE_FIT(
             )
 
     # ========================================================================
-    # 15. DOUBLE RESULT
+    # 8. DOUBLE RESULT
     # ========================================================================
 
     elif which_fit_final == "double":
@@ -1965,10 +1061,10 @@ def MAKE_THE_FIT(
 
         fit_plot[fit_plot == 0] = np.nan
 
-        if detailed_legend:
+        ax.plot([], [], " ",
+                    label="Double pl")
 
-            ax.plot([], [], " ",
-                    label="Broken pl")
+        if detailed_legend:
 
             ax.plot([], [], " ",
                 label=(
@@ -2031,7 +1127,7 @@ def MAKE_THE_FIT(
             )
 
     # ========================================================================
-    # 16. CUT RESULT
+    # 9. CUT RESULT
     # ========================================================================
 
     elif which_fit_final == "cut":
@@ -2054,11 +1150,12 @@ def MAKE_THE_FIT(
 
         fit_plot[fit_plot == 0] = np.nan
 
-        if detailed_legend:
 
-            ax.plot([], [], " ",
+        ax.plot([], [], " ",
                 label="Single pl + exp cutoff",
                 )
+
+        if detailed_legend:
 
             ax.plot([], [], " ",
                 label=(
@@ -2091,6 +1188,9 @@ def MAKE_THE_FIT(
                 f"{gamma1:.2f}"
                 r"$\pm$"
                 f"{gamma1_err:.2f}"
+                "\n"
+                r"$\mathregular{exponent =}$"
+                f"{exponent:.2f}"
             ),
             )
 
@@ -2118,7 +1218,7 @@ def MAKE_THE_FIT(
             )
 
     # ========================================================================
-    # 17. DOUBLE + CUTOFF RESULT
+    # 10. DOUBLE + CUTOFF RESULT
     # ========================================================================
 
     elif which_fit_final == "double_cut":
@@ -2174,12 +1274,13 @@ def MAKE_THE_FIT(
 
         fit_plot[fit_plot == 0] = np.nan
 
+        ax.plot([], [], " ",
+                        label="Broken pl + exp cutoff",
+                        )
+
+
         if detailed_legend:
-
-            ax.plot([], [], " ",
-                label="Broken pl + exp cutoff",
-                )
-
+            
             ax.plot([], [], " ",
                 label=(
                     "exponent: "
@@ -2219,6 +1320,9 @@ def MAKE_THE_FIT(
                 "\n"
                 r"$\mathregular{\alpha=}$"
                 f"{alpha:.2f}"
+                "\n"
+                r"$\mathregular{exponent =}$"
+                f"{exponent:.2f}"
             ),
             )
 
@@ -2259,7 +1363,7 @@ def MAKE_THE_FIT(
             )
 
     # ========================================================================
-    # 18. TRIPLE RESULT
+    # 11. TRIPLE RESULT
     # ========================================================================
 
     elif which_fit_final == "triple":
@@ -2293,7 +1397,7 @@ def MAKE_THE_FIT(
         #
         # The plotted curve below uses these parameters directly through
         #
-        #     pl_fit.triple_pl_func(result_triple.beta, xplot)
+        #     pl_fit.triple_pl_func(xplot, result_triple.beta, E_0)
         #
         # ================================================================
 
@@ -2360,10 +1464,9 @@ def MAKE_THE_FIT(
 
         fit_plot[fit_plot == 0] = np.nan
 
+        ax.plot([], [], " ", label="Triple pl",
+            )
         if detailed_legend:
-
-            ax.plot([], [], " ", label="Triple pl",
-                )
 
             ax.plot([], [], " ",
                 label=(
@@ -2446,8 +1549,11 @@ def MAKE_THE_FIT(
             e_max=e_max,
             )
 
+    # BIC of the selected fit (useful when comparing models afterwards).
+    result_dataframe["BIC"] = compute_bic(result_final)
+
     # ========================================================================
-    # 19. Save results
+    # 12. Save results
     # ========================================================================
 
     if path is not None:
