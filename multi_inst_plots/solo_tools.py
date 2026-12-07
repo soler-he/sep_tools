@@ -1,25 +1,31 @@
-import numpy as np
 import os
-import matplotlib.pyplot as plt
-from matplotlib.colors import LogNorm
-import pandas as pd
 import warnings
 
-from matplotlib.colors import Normalize
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import sunpy.net.attrs as a
+import sunpy_soar
+from astropy.constants import e, k_B, m_p
 from matplotlib import cm
+from matplotlib.colors import LogNorm, Normalize
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 from seppy.loader.solo import mag_load
 from seppy.tools import resample_df
-from solo_epd_loader import epd_load, calc_ept_corrected_e, combine_channels
-from sunpy.coordinates import get_horizons_coord
-from sunpy.coordinates import frames
-import sunpy.net.attrs as a
-import sunpy_soar
+from solo_epd_loader import calc_ept_corrected_e, combine_channels, epd_load
+from sunpy.coordinates import frames, get_horizons_coord
 from sunpy.net import Fido
 from sunpy.timeseries import TimeSeries
-from astropy.constants import e, k_B, m_p
 
-from multi_inst_plots.other_tools import polarity_rtn, mag_angles, load_goes_xrs, load_solo_stix, plot_goes_xrs, plot_solo_stix, make_fig_axs
+from multi_inst_plots.other_tools import (
+    load_goes_xrs,
+    load_solo_stix,
+    mag_angles,
+    make_fig_axs,
+    plot_goes_xrs,
+    plot_solo_stix,
+    polarity_rtn,
+)
 from multi_sc_plots import add_watermark
 
 # disable unused speasy data provider before importing to speed it up
