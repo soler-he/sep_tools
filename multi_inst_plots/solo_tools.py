@@ -4,17 +4,17 @@ import warnings
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import sunpy.net.attrs as a
-import sunpy_soar
+import sunpy
 from astropy.constants import e, k_B, m_p
 from matplotlib import cm
 from matplotlib.colors import LogNorm, Normalize
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
+from packaging.version import Version
 from seppy.loader.solo import mag_load
 from seppy.tools import resample_df
 from solo_epd_loader import calc_ept_corrected_e, combine_channels, epd_load
 from sunpy.coordinates import frames, get_horizons_coord
-from sunpy.net import Fido
+from sunpy.net import Fido, attrs as a
 from sunpy.timeseries import TimeSeries
 
 from multi_inst_plots.other_tools import (
@@ -27,6 +27,9 @@ from multi_inst_plots.other_tools import (
     polarity_rtn,
 )
 from multi_sc_plots import add_watermark
+
+if Version(sunpy.__version__) < Version("8.0"):
+    import sunpy_soar
 
 # disable unused speasy data provider before importing to speed it up
 os.environ['SPEASY_CORE_DISABLED_PROVIDERS'] = "sscweb,archive,csa"
