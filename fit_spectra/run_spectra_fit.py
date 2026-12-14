@@ -88,7 +88,7 @@ def run_the_fit(path, data, save, use_filename_as_title = False, channels_to_exc
     # This is not ideal, but provides a working code for now.
     if 'E_err_minus' in data and 'E_err_plus' in data:
         data['E_err'] = (data['E_err_plus'] + data['E_err_minus'])/2.
-        xerr = [data['E_err_plus'], data['E_err_minus']]
+        xerr = [data['E_err_minus'], data['E_err_plus']]
 
     all_data = data
 
@@ -131,7 +131,10 @@ def run_the_fit(path, data, save, use_filename_as_title = False, channels_to_exc
 
     ax.errorbar(x_data, y_data, xerr = xerr, yerr=y_err, marker='o', markersize= 3 , linestyle='', color='red', alpha = 0.5, label=data_label_for_legend, zorder = -1)
     if channels_to_exclude != None:
-        ax.errorbar(dataframe_to_exclude['Energy'], dataframe_to_exclude['Intensity'], xerr = dataframe_to_exclude['E_err'], yerr=dataframe_to_exclude['I_err'], marker='o', markersize= 3 , linestyle='', color='gray', alpha = 0.5, label='excluded channels', zorder = -1)
+        if 'E_err' in dataframe_to_exclude:
+            ax.errorbar(dataframe_to_exclude['Energy'], dataframe_to_exclude['Intensity'], xerr = dataframe_to_exclude['E_err'], yerr=dataframe_to_exclude['I_err'], marker='o', markersize= 3 , linestyle='', color='gray', alpha = 0.5, label='excluded channels', zorder = -1)
+        else:
+            ax.errorbar(dataframe_to_exclude['Energy'], dataframe_to_exclude['Intensity'], xerr = [dataframe_to_exclude['E_err_minus'],dataframe_to_exclude['E_err_plus']], yerr=dataframe_to_exclude['I_err'], marker='o', markersize= 3 , linestyle='', color='gray', alpha = 0.5, label='excluded channels', zorder = -1)
 
  # REMEMBER: when choosing the ranges don't use uncertainties because they can be None
     x_range_min = min(all_data['Energy'])
