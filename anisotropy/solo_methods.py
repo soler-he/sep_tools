@@ -21,7 +21,11 @@ def solo_download_and_prepare(instrument, startdate, enddate, path, averaging, s
 
     elif data_product == "l3":
         # The lvl3 data product all comes in one big dataframe
-        df_everything,_, _, energies, metadata = epd_load_data(instrument, data_product, startdate, enddate, path, offline=offline)
+        print(f"instrument: {instrument}, data_product: {data_product}, startdate: {startdate}, enddate: {enddate}, path: {path}, offline: {offline}")
+        df_everything,df_rtn, df_hci, energies, metadata = epd_load_data(instrument="EPT", data_product=data_product, startdate=startdate, enddate=enddate, path=path, offline=offline)
+
+        del df_rtn
+        del df_hci
 
         if species == 'p':
 
@@ -610,11 +614,25 @@ def solo_mag_srf(startdate,enddate,path,av_min=None,mag_data_product="l2", offli
 
 
 def epd_load_data(instrument,data_product,startdate,enddate,path,offline=False):
-    df_sun_p, df_sun_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='sun', path=path, autodownload=not offline)
-    df_asun_p, df_asun_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='asun', path=path, autodownload=not offline)
-    df_north_p, df_north_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='north', path=path, autodownload=not offline)
-    df_south_p, df_south_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='south', path=path, autodownload=not offline)
-    return df_sun_p,df_asun_p,df_north_p,df_south_p,df_sun_e,df_asun_e,df_north_e,df_south_e, energies
+
+    if data_product in ("l2", "ll"):
+        df_sun_p, df_sun_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='sun', path=path, autodownload=not offline)
+        df_asun_p, df_asun_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='asun', path=path, autodownload=not offline)
+        df_north_p, df_north_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='north', path=path, autodownload=not offline)
+        df_south_p, df_south_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='south', path=path, autodownload=not offline)
+
+        return df_sun_p,df_asun_p,df_north_p,df_south_p,df_sun_e,df_asun_e,df_north_e,df_south_e, energies
+    
+    elif data_product == "l3":
+        df, df_rtn, df_hci, energies, metadata = epd_load(sensor=instrument, level=data_product,
+                                                                                                    startdate=startdate, enddate=enddate,
+                                                                                                    autodownload=not offline, path=path)
+
+        return df, df_rtn, df_hci, energies, metadata
+
+    else:
+        raise NotImplementedError(f"Invalid data_product: {data_product}. Must be 'l2', 'll', or 'l3'.")
+
 
 
 def epd_prepare_counts(instrument,sp_str,t_str,df_sun,df_asun,df_north,df_south,averaging=None):
