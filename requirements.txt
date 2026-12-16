@@ -14,6 +14,7 @@ scipy~=1.18
 seppy~=0.6.0  # pre-1.0: locked to 0.6.x only
 solarmach~=0.6.0  # pre-1.0: locked to 0.6.x only
 solo-epd-loader~=0.4.4  # pre-1.0: locked to 0.4.x only
+spacepy~=0.7.0  # this is needed by pyspedas, but latest version 0.8.0 has a bug that prevents it from being installed. Remove when it works again. (with 0.8.1?)
 speasy~=1.10
 statsmodels~=0.15.0  # pre-1.0: locked to 0.15.x only
 stixdcpy~=4.0
