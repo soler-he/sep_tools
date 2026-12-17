@@ -25,7 +25,7 @@ def run_the_fit(path, data, save, use_filename_as_title = False, channels_to_exc
                 break_guess_low = 0.6, break_guess_high = 1.2, cut_guess = 1.2, 
                 exponent_guess = 2, use_random = True, 
                 iterations = 20 , legend_details = False, energy_unit="MeV", 
-                intensity_unit=r"1/(cm$^2$ sr s MeV)"):
+                intensity_unit=r"1/(cm$^2$ sr s MeV)", criterion = 'bic'):
     """This function calls the make_the_fit functoin that creates the fit. It plots and saves the results of the fit.
 
     Args:
@@ -126,7 +126,7 @@ def run_the_fit(path, data, save, use_filename_as_title = False, channels_to_exc
                                alpha_guess=alpha_guess, beta_guess = beta_guess, break_low_guess=break_guess_low, 
                                break_high_guess = break_guess_high, cut_guess = cut_guess, I0_guess = I0_guess, E_0 = E_0,
                                exponent_guess = exponent_guess, use_random = use_random, iterations = iterations, 
-                               path = None, path2 = fit_var_path, detailed_legend = legend_details)
+                               path = None, path2 = fit_var_path, detailed_legend = legend_details, criterion = criterion)
 
 
     ax.errorbar(x_data, y_data, xerr = xerr, yerr=y_err, marker='o', markersize= 3 , linestyle='', color='red', alpha = 0.5, label=data_label_for_legend, zorder = -1)
