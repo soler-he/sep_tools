@@ -1,21 +1,22 @@
-ipympl
-IPython>=7.23.1
-jupyter
-lmfit
-numba
-numpy
-odrpack
-pandas
-piecewise_regression
-pillow>=11.0.0
-pyonset
-pyspedas
-scipy
-seppy>=0.5.2
-solarmach>=0.5.6
-solo-epd-loader>=0.4.4
-speasy>=1.5.2
-statsmodels>=0.14.6
-stixdcpy
-sunpy
-sunpy_soar
+ipympl~=0.10.0  # pre-1.0: locked to 0.10.x only
+IPython~=9.19
+jupyter~=1.1
+lmfit~=1.3
+numba~=0.68.1  # pre-1.0: locked to 0.68.x only
+numpy~=2.4
+odrpack~=0.8.0  # pre-1.0: locked to 0.8.x only
+pandas~=3.1
+piecewise_regression~=1.5
+Pillow~=13.0
+pyonset~=1.2
+pyspedas~=2.3
+scipy~=1.17
+seppy~=0.6.0  # pre-1.0: locked to 0.6.x only
+solarmach~=0.6.0  # pre-1.0: locked to 0.6.x only
+solo-epd-loader~=0.4.4  # pre-1.0: locked to 0.4.x only
+speasy~=1.10
+statsmodels~=0.15.0  # pre-1.0: locked to 0.15.x only
+stixdcpy~=4.0
+sunpy~=8.0; python_version >= "3.12"
+sunpy~=7.0; python_version < "3.12"  # for support of python 3.11
+sunpy_soar~=1.11; python_version < "3.12"  # only needed for sunpy < 8.0 (python 3.11)
