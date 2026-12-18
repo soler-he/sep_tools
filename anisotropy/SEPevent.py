@@ -161,7 +161,8 @@ class SEPevent:
     def download_and_prepare(self): 
         spacecraft = self.spacecraft
         if spacecraft == "Solar Orbiter":
-            I_times, I_data, I_unc, sectors, en_channel_string, delta_E, count_str, mu_times, mu_data, mag_data, pol, phi_relative, pol_times, bg_times, bg_I_data, bg_I_unc, bg_mu_data, sp_str, ch_string, mag_data_coord, coverage, flux_arr, count_arr, t_arr, gf_arr, mag_sc, averaging, av_min = solo_download_and_prepare(self.instrument,self.start_time,self.end_time,self.path,self.averaging,self.species,self.channels,self.bg_start,self.bg_end,self.solo_ept_ion_contamination_correction, offline=self.offline)
+            data_level = "l2" if "lvl3" not in self.instrument else "l3"
+            I_times, I_data, I_unc, sectors, en_channel_string, delta_E, count_str, mu_times, mu_data, mag_data, pol, phi_relative, pol_times, bg_times, bg_I_data, bg_I_unc, bg_mu_data, sp_str, ch_string, mag_data_coord, coverage, flux_arr, count_arr, t_arr, gf_arr, mag_sc, averaging, av_min = solo_download_and_prepare(self.instrument,self.start_time,self.end_time,self.path,self.averaging,self.species,self.channels,self.bg_start,self.bg_end,self.solo_ept_ion_contamination_correction, offline=self.offline, data_product=data_level)
             self.flux_arr = flux_arr
             self.count_arr = count_arr
             self.t_arr = t_arr

@@ -9,44 +9,116 @@ from sunpy.coordinates import get_horizons_coord, HeliographicStonyhurst
 from tqdm.auto import tqdm
 from seppy.loader.solo import mag_load
 
+SOLO_EPT_L3_VIEWINGS: dict[str, str] = {"sun": 'S',
+                                        "asun": 'A',
+                                        "north": 'N',
+                                        "south": 'D'}
 
-def solo_download_and_prepare(instrument, startdate, enddate, path, averaging, species, en_channel, bg_start, bg_end, solo_ept_ion_contamination_correction=False, offline=False):
-    data_product = "l2"
-    df_sun_p, df_asun_p, df_north_p, df_south_p, df_sun_e, df_asun_e, df_north_e, df_south_e, energies = epd_load_data(instrument, data_product, startdate, enddate, path, offline=offline)
-    
+def solo_download_and_prepare(instrument, startdate, enddate, path, averaging, species, en_channel, bg_start, bg_end, solo_ept_ion_contamination_correction=False, offline=False, data_product="l2"):
+    # data_product = "l2"
+    if data_product == "l2":
+        df_sun_p, df_asun_p, df_north_p, df_south_p, df_sun_e, df_asun_e, df_north_e, df_south_e, energies = epd_load_data(instrument, data_product, startdate, enddate, path, offline=offline)
+
+    elif data_product == "l3":
+        # The lvl3 data product all comes in one big dataframe
+        print(f"instrument: {instrument}, data_product: {data_product}, startdate: {startdate}, enddate: {enddate}, path: {path}, offline: {offline}")
+        df_everything,df_rtn, df_hci, energies, metadata = epd_load_data(instrument="EPT", data_product=data_product, startdate=startdate, enddate=enddate, path=path, offline=offline)
+
+        del df_rtn
+        del df_hci
+
+        if species == 'p':
+
+            ch_string = "Ions"
+            sp_str = "Ion"
+
+            sun_filter: str = f"Ion_{SOLO_EPT_L3_VIEWINGS['sun']}"
+            asun_filter: str = f"Ion_{SOLO_EPT_L3_VIEWINGS['asun']}"
+            north_filter: str = f"Ion_{SOLO_EPT_L3_VIEWINGS['north']}"
+            south_filter: str = f"Ion_{SOLO_EPT_L3_VIEWINGS['south']}"
+
+            # These maps erase directional information and rename the columns to match the l2 data structure
+            sun_col_name_map: dict[str, str] = {col: f"Ion_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Ion_Flux_" in col}
+            asun_col_name_map: dict[str, str] = {col: f"Ion_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Ion_Flux_" in col}
+            north_col_name_map: dict[str, str] = {col: f"Ion_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Ion_Flux_" in col}
+            south_col_name_map: dict[str, str] = {col: f"Ion_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Ion_Flux_" in col}
+
+        elif species == 'e':
+
+            ch_string = "Electrons"
+            sp_str = "Electron"
+
+            sun_filter: str = f"Electron_Corrected"
+            asun_filter: str = f"Electron_Corrected_{SOLO_EPT_L3_VIEWINGS['asun']}"
+            north_filter: str = f"Electron_Corrected_{SOLO_EPT_L3_VIEWINGS['north']}"
+            south_filter: str = f"Electron_Corrected_{SOLO_EPT_L3_VIEWINGS['south']}"
+
+            # These maps erase directional infromation AND the word 'Corrected' from the columns names so that
+            # they match the l2 data structure
+            sun_col_name_map: dict[str, str]  = {col: f"Electron_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Electron_Corrected_Flux_" in col}
+            asun_col_name_map: dict[str, str] = {col: f"Electron_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Electron_Corrected_Flux_" in col}
+            north_col_name_map: dict[str, str] = {col: f"Electron_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Electron_Corrected_Flux_" in col}
+            south_col_name_map: dict[str, str] = {col: f"Electron_Flux_{i}" for i, col in enumerate(df_everything.columns) if "Electron_Corrected_Flux_" in col}
+
+        else:
+            raise ValueError(f"Species={species} is not valid for Solar Orbiter / EPT data product. Choose either 'p' or 'e'.")
+
+        # Filter the dataframe for each viewing direction, species and DELTA_EPOCH
+        df_sun: pd.DataFrame = df_everything.filter(like=f"_{SOLO_EPT_L3_VIEWINGS['sun']}").filter(regex=f"{sun_filter}|DELTA_EPOCH|", axis=1)
+        df_asun: pd.DataFrame = df_everything.filter(like=f"_{SOLO_EPT_L3_VIEWINGS['asun']}").filter(regex=f"{asun_filter}|DELTA_EPOCH", axis=1)
+        df_north: pd.DataFrame = df_everything.filter(like=f"_{SOLO_EPT_L3_VIEWINGS['north']}").filter(regex=f"{north_filter}|DELTA_EPOCH", axis=1)
+        df_south: pd.DataFrame = df_everything.filter(like=f"_{SOLO_EPT_L3_VIEWINGS['south']}").filter(regex=f"{south_filter}|DELTA_EPOCH", axis=1)
+
+        # Rename columns to match the l2 data structure:
+        df_sun = df_sun.rename(columns=sun_col_name_map)
+        df_asun = df_asun.rename(columns=asun_col_name_map)
+        df_north = df_north.rename(columns=north_col_name_map)
+        df_south = df_south.rename(columns=south_col_name_map)
+
+        # Even if ion correction was True in the function call, the l3 data product already has the ion contamination 
+        # correction applied, so there is no need to do it again.
+        solo_ept_ion_contamination_correction = False
+
+        t_str = "DELTA_EPOCH"
+
+
+    else:
+        raise ValueError(f"{data_product} is an invalid choice for Solar Orbiter / EPT data product. Choose either 'l2' or 'l3'.")
+
     if solo_ept_ion_contamination_correction:
-        if (instrument == "EPT"):
+        if instrument == "EPT":
             print("Correcting for ion contamination.")
             df_sun_e_orig = df_sun_e.copy()
             df_asun_e_orig = df_asun_e.copy()
             df_south_e_orig = df_south_e.copy()
             df_north_e_orig = df_north_e.copy()
             df_sun_e, df_asun_e, df_north_e, df_south_e = calc_ept_ion_contamination_correction(df_sun_e, df_asun_e, df_north_e, df_south_e, df_sun_p, df_asun_p, df_north_p, df_south_p)
-            
-    if species == "p":
-        df_sun = df_sun_p
-        df_asun = df_asun_p
-        df_north = df_north_p
-        df_south = df_south_p
-        t_str = "DELTA_EPOCH"
-        if instrument == "EPT":
-            ch_string = 'Ions'
-            sp_str = "Ion"
-        elif instrument == "HET":
-            ch_string = "Protons"
-            sp_str = "H"
-    elif species == "e":
-        df_sun = df_sun_e
-        df_asun = df_asun_e
-        df_north = df_north_e
-        df_south = df_south_e
-        ch_string = 'Electrons'
-        sp_str = "Electron"
-        if instrument == "EPT":
-            t_str = "DELTA_EPOCH_1"
-        elif instrument == "HET":
-            t_str = "DELTA_EPOCH_4"
-        
+
+    if data_product == "l2":
+        if species == "p":
+            df_sun = df_sun_p
+            df_asun = df_asun_p
+            df_north = df_north_p
+            df_south = df_south_p
+            t_str = "DELTA_EPOCH"
+            if instrument=="EPT":
+                ch_string = 'Ions'
+                sp_str = "Ion"
+            elif instrument == "HET":
+                ch_string = "Protons"
+                sp_str = "H"
+        elif species == "e":
+            df_sun = df_sun_e
+            df_asun = df_asun_e
+            df_north = df_north_e
+            df_south = df_south_e
+            ch_string = 'Electrons'
+            sp_str = "Electron"
+            if instrument == "EPT":
+                t_str = "DELTA_EPOCH_1"
+            elif instrument == "HET":
+                t_str = "DELTA_EPOCH_4"
+
     en_ch_df = pd.DataFrame(energies[f'{sp_str}_Bins_Text'], columns=['energy'])
     en_ch_df.index.names = ['channel']
     en_ch_df.to_csv(f'anisotropy/channels_Solar_Orbiter_{instrument}_{species}.csv')
@@ -70,7 +142,7 @@ def solo_download_and_prepare(instrument, startdate, enddate, path, averaging, s
             av_min = float(split_strings[0])
         else:
             raise ValueError("Invalid averaging.")
-            
+
     delta_t_mean = np.mean(np.diff(df_sun.index)/np.timedelta64(1,"s"))
     print("Cadence is {:.1f} s.".format(delta_t_mean))
     if av_min is not None:
@@ -115,61 +187,70 @@ def solo_download_and_prepare(instrument, startdate, enddate, path, averaging, s
     mu_times, mu_data = mu_from_coverage(coverage)
 
     I_times, I_data, I_unc, sectors, en_channel_string = epd_combine_intensities(instrument,df_dict,species,en_channel,energies)
-    
+
     I_data[I_data<0] = 0 #prevent negative values after ion contamination correction
-    
+
     I_unc[I_unc==0] = np.nanmin(I_unc[I_unc>0]) #prevent zero uncertainties as weights
     delta_E = delta_E_array(instrument,species,energies,en_channel)
     count_str = f"{sp_str}_Rate"; flux_str=f"{sp_str}_Flux"
 
     bg_times, bg_I_data, bg_I_unc, bg_mu_data = get_background_data(I_times,I_data,I_unc,mu_times,mu_data,bg_start,bg_end)
 
-    count_arr = np.nan*np.zeros((np.shape(I_data)[0],np.shape(I_data)[1],delta_E.size)); flux_arr = count_arr.copy(); t_arr = count_arr.copy()
-    if isinstance(en_channel,int):
-        bins = en_channel
-        for j,view in enumerate(["sun","asun","north","south"]):
-            if len(df_dict_counts[view])==len(I_times):
-                #summed counts
-                count_arr[:,j,0] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
-                #summed fluxes, used to infer the effective geometric factors
-                flux_arr[:,j,0] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
-                #summed accumulation times (s)
-                t_arr[:,j,0] = df_dict_counts[view][t_str][t_str].to_numpy()
-            elif df_dict_counts[view].index[0] == I_times[0]:
-                count_arr[:-1,j,0] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
-                flux_arr[:-1,j,0] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
-                t_arr[:-1,j,0] = df_dict_counts[view][t_str][t_str].to_numpy()
-            elif df_dict_counts[view].index[1] == I_times[0]:
-                count_arr[1:,j,0] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
-                flux_arr[1:,j,0] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
-                t_arr[1:,j,0] = df_dict_counts[view][t_str][t_str].to_numpy()
-            else:
-                raise Exception("Timestamps not matching.")
-    else:
-        for i,bins in enumerate(np.arange(en_channel[0], en_channel[-1]+1)):
+    if instrument.lower() != "ept (lvl3)":
+        count_arr = np.nan*np.zeros((np.shape(I_data)[0],np.shape(I_data)[1],delta_E.size)); flux_arr = count_arr.copy(); t_arr = count_arr.copy()
+        if isinstance(en_channel,int):
+            bins = en_channel
             for j,view in enumerate(["sun","asun","north","south"]):
                 if len(df_dict_counts[view])==len(I_times):
-                    count_arr[:,j,i] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
-                    flux_arr[:,j,i] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
-                    t_arr[:,j,i] = df_dict_counts[view][t_str][t_str].to_numpy()
+                    #summed counts
+                    count_arr[:,j,0] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
+                    #summed fluxes, used to infer the effective geometric factors
+                    flux_arr[:,j,0] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
+                    #summed accumulation times (s)
+                    t_arr[:,j,0] = df_dict_counts[view][t_str][t_str].to_numpy()
                 elif df_dict_counts[view].index[0] == I_times[0]:
-                    count_arr[:-1,j,i] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
-                    flux_arr[:-1,j,i] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
-                    t_arr[:-1,j,i] = df_dict_counts[view][t_str][t_str].to_numpy()
+                    count_arr[:-1,j,0] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
+                    flux_arr[:-1,j,0] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
+                    t_arr[:-1,j,0] = df_dict_counts[view][t_str][t_str].to_numpy()
                 elif df_dict_counts[view].index[1] == I_times[0]:
-                    count_arr[1:,j,i] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
-                    flux_arr[1:,j,i] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
-                    t_arr[1:,j,i] = df_dict_counts[view][t_str][t_str].to_numpy()
+                    count_arr[1:,j,0] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
+                    flux_arr[1:,j,0] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
+                    t_arr[1:,j,0] = df_dict_counts[view][t_str][t_str].to_numpy()
                 else:
                     raise Exception("Timestamps not matching.")
+        else:
+            for i,bins in enumerate(np.arange(en_channel[0], en_channel[-1]+1)):
+                for j,view in enumerate(["sun","asun","north","south"]):
+                    if len(df_dict_counts[view])==len(I_times):
+                        count_arr[:,j,i] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
+                        flux_arr[:,j,i] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
+                        t_arr[:,j,i] = df_dict_counts[view][t_str][t_str].to_numpy()
+                    elif df_dict_counts[view].index[0] == I_times[0]:
+                        count_arr[:-1,j,i] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
+                        flux_arr[:-1,j,i] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
+                        t_arr[:-1,j,i] = df_dict_counts[view][t_str][t_str].to_numpy()
+                    elif df_dict_counts[view].index[1] == I_times[0]:
+                        count_arr[1:,j,i] = df_dict_counts[view][count_str][f"%s_%i"%(count_str,bins)].to_numpy()
+                        flux_arr[1:,j,i] = df_dict[view][flux_str][f"%s_%i"%(flux_str,bins)].to_numpy()
+                        t_arr[1:,j,i] = df_dict_counts[view][t_str][t_str].to_numpy()
+                    else:
+                        raise Exception("Timestamps not matching.")
 
-    #Calculate the geometric factors of each telescope+each energy channel directly from the intensity and count data.
-    gf_arr = np.nanmedian(count_arr/flux_arr/delta_E/t_arr,axis=0)
-    gf_arr_max = np.nanmax(count_arr/flux_arr/delta_E/t_arr,axis=0)
+        #Calculate the geometric factors of each telescope+each energy channel directly from the intensity and count data.
+        gf_arr = np.nanmedian(count_arr/flux_arr/delta_E/t_arr,axis=0)
+        gf_arr_max = np.nanmax(count_arr/flux_arr/delta_E/t_arr,axis=0)
 
-    #prevent negative values after ion contamination correction
-    count_arr[count_arr<0] = 0
-    flux_arr[flux_arr<0] = 0
+        #prevent negative values after ion contamination correction
+        count_arr[count_arr<0] = 0
+        flux_arr[flux_arr<0] = 0
+
+    # EPT level 3:
+    else:
+        gf_arr = np.nan*np.zeros(len(I_times))
+        gf_arr_max = np.nan
+        count_arr = np.nan*np.zeros(len(I_times))
+        flux_arr = np.nan*np.zeros(len(I_times))
+        t_arr = np.nan*np.zeros(len(I_times))
 
     if solo_ept_ion_contamination_correction:
         if (instrument == "EPT" and species == "e"):
@@ -309,7 +390,20 @@ def epd_combine_intensities(instrument,df_dict,species,en_channel,energies):
             I_df = pd.merge(I_df, df_arr[2], how='outer', left_index=True, right_index=True, suffixes = ('_c', '_d'))
             I_df = pd.merge(I_df, df_arr[3], how='outer', left_index=True, right_index=True, suffixes = ('_e', '_f'))
             I_unc = I_df.to_numpy()
-        sectors = ["sun","asun","north","south"]
+        sectors: list[str] = ["sun","asun","north","south"]
+
+    if instrument == "EPT (lvl3)":
+        print("Warning: EPT (lvl3) not implemented for calc_av_en_flux_EPD().")
+        I_data = np.column_stack((df_sun.filter(regex="Flux").to_numpy(), df_asun.filter(regex="Flux").to_numpy(), df_north.filter(regex="Flux").to_numpy(), df_south.filter(regex="Flux").to_numpy()))
+        I_unc = np.column_stack((df_sun.filter(regex="Uncertainty").to_numpy(), df_asun.filter(regex="Uncertainty").to_numpy(), df_north.filter(regex="Uncertainty").to_numpy(), df_south.filter(regex="Uncertainty").to_numpy()))
+        I_times = df_sun.index
+        sectors: list[str] = ["sun","asun","north","south"]
+
+        if species in ['e', 'electrons']:
+            en_channel_string = energies['Electron_Bins_Text'][en_channel][0]
+        if species in ['p', 'i', 'protons', 'ions']:
+            en_channel_string = energies['Ion_Bins_Text'][en_channel]
+
     return I_times, I_data, I_unc, sectors, en_channel_string
 
 
@@ -542,11 +636,25 @@ def solo_mag_srf(startdate,enddate,path,av_min=None,mag_data_product="l2", offli
 
 
 def epd_load_data(instrument,data_product,startdate,enddate,path,offline=False):
-    df_sun_p, df_sun_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='sun', path=path, autodownload=not offline)
-    df_asun_p, df_asun_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='asun', path=path, autodownload=not offline)
-    df_north_p, df_north_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='north', path=path, autodownload=not offline)
-    df_south_p, df_south_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='south', path=path, autodownload=not offline)
-    return df_sun_p,df_asun_p,df_north_p,df_south_p,df_sun_e,df_asun_e,df_north_e,df_south_e, energies
+
+    if data_product in ("l2", "ll"):
+        df_sun_p, df_sun_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='sun', path=path, autodownload=not offline)
+        df_asun_p, df_asun_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='asun', path=path, autodownload=not offline)
+        df_north_p, df_north_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='north', path=path, autodownload=not offline)
+        df_south_p, df_south_e, energies = epd_load(sensor=instrument, level=data_product, startdate=startdate, enddate=enddate, viewing='south', path=path, autodownload=not offline)
+
+        return df_sun_p,df_asun_p,df_north_p,df_south_p,df_sun_e,df_asun_e,df_north_e,df_south_e, energies
+    
+    elif data_product == "l3":
+        df, df_rtn, df_hci, energies, metadata = epd_load(sensor=instrument, level=data_product,
+                                                                                                    startdate=startdate, enddate=enddate,
+                                                                                                    autodownload=not offline, path=path)
+
+        return df, df_rtn, df_hci, energies, metadata
+
+    else:
+        raise NotImplementedError(f"Invalid data_product: {data_product}. Must be 'l2', 'll', or 'l3'.")
+
 
 
 def epd_prepare_counts(instrument,sp_str,t_str,df_sun,df_asun,df_north,df_south,averaging=None):
@@ -580,6 +688,8 @@ def epd_prepare_counts(instrument,sp_str,t_str,df_sun,df_asun,df_north,df_south,
             df_south.index = df_south.index + to_offset(pd.Timedelta(averaging)/2)
         else:
             print("WARNING: Only EPT and HET implemented for averaging!")
+            if instrument == "EPT (lvl3)":
+                return {"sun": df_sun, "asun": df_asun, "north": df_north, "south": df_south}
     else:
         if instrument in ['EPT', 'HET']:
             #count rates (counts/second) to counts
@@ -608,7 +718,7 @@ def epd_prepare(instrument,sp_str,df_sun,df_asun,df_north,df_south,averaging=Non
         else:
             print("Invalid averaging.")
             exit()
-        if instrument in ['EPT', 'HET']:
+        if instrument in ['EPT', 'EPT (lvl3)', 'HET']:
             #Prepare uncertainties for correct resampling
             delta_t = np.mean(np.diff(df_sun.index))/np.timedelta64(1, 's')
             N = np.round(av_min*60/delta_t)
@@ -637,7 +747,7 @@ def epd_prepare(instrument,sp_str,df_sun,df_asun,df_north,df_south,averaging=Non
 
 
 def telescope_pointing(instrument):
-    if instrument.lower() in ['ept', 'het']:
+    if instrument.lower() in ['ept', 'ept (lvl3)', 'het']:
         # pointing directions of EPT in XYZ/SRF coordinates (!) (arrows point into the sensor)
         pointing_sun = np.array([-0.81915206, 0.57357645, 0.])
         pointing_asun = np.array([0.81915206, -0.57357645, 0.])

@@ -23,7 +23,7 @@ log.setLevel('WARNING')
 
 
 def select_sc_inst():
-    spacecraft_instrument = w.RadioButtons(options=['Solar Orbiter EPT', 'Solar Orbiter HET', 'STEREO-A SEPT', 'STEREO-B SEPT', 'Wind 3DP'],
+    spacecraft_instrument = w.RadioButtons(options=['Solar Orbiter EPT', "Solar Orbiter EPT (lvl3)", 'Solar Orbiter HET', 'STEREO-A SEPT', 'STEREO-B SEPT', 'Wind 3DP'],
                                            value='Wind 3DP',
                                            layout={'width': 'max-content'},  # If the items' names are long
                                            description='Spacecraft & instrument:',
@@ -33,10 +33,13 @@ def select_sc_inst():
 
 
 def run_SEPevent(path, spacecraft_instrument, starttime, endtime, species, bg_start=None, bg_end=None, channels=2, specieschannel=None, averaging=None, corr_window_end=None, solo_ept_ion_contamination_correction=False, plot_folder=None, offline=False):
-    if spacecraft_instrument in ['Solar Orbiter EPT', 'Solar Orbiter HET', 'STEREO-A SEPT', 'STEREO-B SEPT', 'Wind 3DP']:
+    if spacecraft_instrument in ['Solar Orbiter EPT', "Solar Orbiter EPT (lvl3)", 'Solar Orbiter HET', 'STEREO-A SEPT', 'STEREO-B SEPT', 'Wind 3DP']:
         if spacecraft_instrument == 'Solar Orbiter EPT':
             spacecraft = 'Solar Orbiter'
             instrument = 'EPT'
+        elif spacecraft_instrument == "Solar Orbiter EPT (lvl3)":
+            spacecraft = "Solar Orbiter"
+            instrument = "EPT (lvl3)"
         elif spacecraft_instrument == 'Solar Orbiter HET':
             spacecraft = 'Solar Orbiter'
             instrument = 'HET'
@@ -81,6 +84,9 @@ def print_available_channels(spacecraft_instrument):
     if spacecraft_instrument == 'Solar Orbiter EPT':
         spacecraft = 'Solar Orbiter'.replace(' ', '_')
         instrument = 'EPT'
+    elif spacecraft_instrument == "Solar Orbiter EPT (lvl3)":
+        spacecraft = "Solar Orbiter".replace(' ', '_')
+        instrument = "EPT_lvl3"
     elif spacecraft_instrument == 'Solar Orbiter HET':
         spacecraft = 'Solar Orbiter'.replace(' ', '_')
         instrument = 'HET'
@@ -186,7 +192,7 @@ def check_species(species):
 def check_instrument(spacecraft, instrument):
     # Checks whether the instrument has been implemented.
     if spacecraft == "Solar Orbiter":
-        if instrument not in ["EPT", "HET"]:
+        if instrument not in ["EPT", "EPT (lvl3)", "HET"]:
             instrument = None
     elif "STEREO" in spacecraft:
         # IMPLEMENT LET
