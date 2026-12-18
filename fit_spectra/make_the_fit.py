@@ -642,6 +642,124 @@ def _make_result_dataframe(which_fit_final):
         index=[0],
         )
 
+# Index of each parameter in result.beta, per model.
+# Must match the parameter order of the fit functions in odrpack_functions.
+RAW_INDEX = {
+    "single":     {"I_0": 0, "gamma1": 1},
+    "cut":        {"I_0": 0, "gamma1": 1, "cut": 2, "exponent": 3},
+    "double":     {"I_0": 0, "gamma1": 1, "gamma2": 2, "alpha": 3,
+                   "break1": 4},
+    "double_cut": {"I_0": 0, "gamma1": 1, "gamma2": 2, "alpha": 3,
+                   "break1": 4, "cut": 5, "exponent": 6},
+    "triple":     {"I_0": 0, "gamma1": 1, "gamma2": 2, "gamma3": 3,
+                   "alpha": 4, "beta": 5, "break1": 6, "break2": 7},
+}
+
+# Column name of each parameter (same names as the physical file).
+RAW_COLUMNS = {
+    "I_0":      "I_0",
+    "gamma1":   "Gamma1",
+    "gamma2":   "Gamma2",
+    "gamma3":   "Gamma3",
+    "alpha":    "Alpha",
+    "beta":     "Beta",
+    "break1":   "Break point 1 [MeV]",
+    "break2":   "Break point 2 [MeV]",
+    "cut":      "Exponential cutoff point [MeV]",
+    "exponent": "Exponent",
+}
+
+
+def _make_raw_result_dataframe(model, result, result_dataframe,
+                               *, E_0, e_min, e_max):
+    """One-row DataFrame with the RAW ODR parameters of the final fit.
+
+    Same layout as the physical result DataFrame, but:
+    - Gamma1/2/3 and Alpha/Beta are exactly result.beta (NOT reordered
+      into physical slopes, raw sign of alpha/beta kept).
+    - Every parameter has a 95% error (t * sd_beta), including Alpha,
+      Beta and Exponent.
+    I_0, break points, cut-off and exponent are identical to the
+    physical file. Together with E_0 the values reproduce the fitted
+    curve exactly (see raw_beta_from_row).
+    Parameters the model does not have are stored as None.
+    """
+    b = np.asarray(result.beta, dtype=float)
+    errors = _get_fit_errors(result)
+    idx = RAW_INDEX[model]
+
+    if len(idx) != len(b):
+        raise ValueError(f"Model '{model}' expects {len(idx)} parameters, "
+                         f"but the ODR result has {len(b)}.")
+
+    def val(name):
+        return b[idx[name]] if name in idx else None
+
+    def err(name):
+        return errors[idx[name]] if name in idx else None
+
+    # Same header columns as the physical file.
+    raw = result_dataframe[["Final fit type", "Requested fit",
+                            "Models compared", "Selection criterion",
+                            "N points", "N params",
+                            "BIC", "AIC", "AICc"]].copy()
+
+    raw["Reduced chi sq"] = result.res_var
+    raw["Chi sq"] = result.sum_square
+
+    raw["I_0"] = val("I_0")
+    raw["I_0 err"] = err("I_0")
+
+    raw["E_0"] = E_0
+
+    raw["Gamma1"] = val("gamma1")
+    raw["Gamma1 err"] = err("gamma1")
+
+    raw["Gamma2"] = val("gamma2")
+    raw["Gamma2 err"] = err("gamma2")
+
+    raw["Gamma3"] = val("gamma3")
+    raw["Gamma3 err"] = err("gamma3")
+
+    raw["Break point 1 [MeV]"] = val("break1")
+    raw["Break point 1 err [MeV]"] = err("break1")
+
+    raw["Break point 2 [MeV]"] = val("break2")
+    raw["Break point 2 err [MeV]"] = err("break2")
+
+    raw["Exponential cutoff point [MeV]"] = val("cut")
+    raw["Cutoff err [MeV]"] = err("cut")
+
+    raw["Alpha"] = val("alpha")
+    raw["Alpha err"] = err("alpha")
+
+    raw["Beta"] = val("beta")
+    raw["Beta err"] = err("beta")
+
+    raw["Exponent"] = val("exponent")
+    raw["Exponent err"] = err("exponent")
+
+    raw["E min [MeV]"] = e_min
+    raw["E max [MeV]"] = e_max
+
+    return raw
+
+
+def raw_beta_from_row(row):
+    """Rebuild result.beta from one row of the raw CSV.
+
+    Example
+    -------
+    df = pd.read_csv(path3, sep=";", index_col=0)
+    row = df.iloc[0]
+    beta = raw_beta_from_row(row)
+    y = pl_fit.triple_pl_func(x, beta, row["E_0"])   # for a triple fit
+    """
+    idx = RAW_INDEX[row["Final fit type"]]
+    beta = np.empty(len(idx))
+    for name, i in idx.items():
+        beta[i] = row[RAW_COLUMNS[name]]
+    return beta
 
 # ============================================================================
 # Main function
@@ -669,12 +787,13 @@ def MAKE_THE_FIT(
     E_0 = 0.1,
     exponent_guess=2,
     use_random=False,
-    iterations=10,
-    maxit=10000,
-    path=None,
-    path2=None,
-    detailed_legend=False,
-    criterion ="bic",
+    iterations = 10,
+    maxit = 10000,
+    path = None,
+    path2 = None,
+    path3 = None,
+    detailed_legend = False,
+    criterion = "bic",
     ):
     """Fit a spectrum with a single, cut-off, double, double + cut-off or
     triple power law, plot the result on ``ax`` and optionally save it.
@@ -732,6 +851,12 @@ def MAKE_THE_FIT(
         RAW parameters, not the reported Gamma1/2/3.
     path2 : str or None
         CSV file (sep=";") with the reported parameters.
+    path3 : str or None
+        CSV file (sep=";") with the RAW ODR parameters of the final fit
+        (result.beta, NOT converted to physical slopes), their 95%
+        errors, E_0 and chi^2, in the same column layout as path2.
+        Use it to redraw the fitted curve (see raw_beta_from_row).
+        None = not saved.
     detailed_legend : bool
         Add chi^2, I_0 and exponent to the legend.
     criterion : {"bic", "aic", "aicc", "redchi"}
@@ -1486,7 +1611,6 @@ def MAKE_THE_FIT(
             e_max=e_max,
             )
 
-    
     # ========================================================================
     # 12. Save results
     # ========================================================================
@@ -1496,7 +1620,22 @@ def MAKE_THE_FIT(
             pickle.dump(result, f)
 
     if path2 is not None:
+        # Physical values (reordered slopes, alpha/beta shape labels).
         result_dataframe.to_csv(path2, sep=";")
 
+    if path3 is not None:
+        # Raw ODR values (result.beta as fitted, all errors, E_0, chi^2).
+        raw_dataframe = _make_raw_result_dataframe(
+            which_fit_final,
+            result_final,
+            result_dataframe,
+            E_0=E_0,
+            e_min=e_min,
+            e_max=e_max,
+            )
+        raw_dataframe.to_csv(path3, sep=";")
+
+    
     return result
+
 

@@ -18,7 +18,7 @@ from pathlib import Path
 
 
 def run_the_fit(path, data, save, use_filename_as_title = False, channels_to_exclude = None, 
-                plot_title = '', x_label = 'Intensity', y_label = 'Energy', 
+                plot_title = '', x_label = 'Energy', y_label = 'Intensity', 
                 legend_title = '', data_label_for_legend = 'data', which_fit = 'best', 
                 e_min = None, e_max = None, g1_guess = -1.9, g2_guess = -2.5, g3_guess = -4., 
                 I0_guess = 1000, E_0=0.1, alpha_guess = 10, beta_guess = 10, 
@@ -32,11 +32,14 @@ def run_the_fit(path, data, save, use_filename_as_title = False, channels_to_exc
         path (string): The full path to the file that will be used for the fit inclufing the file name. e.g. '/home/admin/folder1/folder2/file.csv' 
         data (dataframe): The data that will be fit (energy, energy uncertainty, intensity and intensity uncertainty). The columns should be named 'Energy', 'Intensity', 'E_err', 'I_err'
                           the order does not matter.
-        save (bool): if True the plots and fit results will be saved. Note: the original filename and possible new title of the plot will be used as the file name. Possible spaces will be replaced by '_'
-        channels_to_exclude (list): list of channels to be excluded. List of indices corresponding to the cannels. Defaults to 'None'
+        save (bool): if True the plot, the raw fit parameters
+            (<name>_fit-result-variables-raw_<which_fit>.csv) and the pickle
+            of the ODR result (<name>_pickle_<which_fit>.p) are saved.
+            The fit results (<name>_fit-result-variables_<which_fit>.csv)
+            are always saved, because they are read back and printed.channels_to_exclude (list): list of channels to be excluded. List of indices corresponding to the cannels. Defaults to 'None'
         plot_title (str, optional): The title of the plot, will also be used when saving the results. Defaults to ''.
-        x_label (str, optional): label for the x axis. Defaults to 'Intensity [intensity_unit]'.
-        y_label (str, optional): label for the y axis. Defaults to 'Energy [energy_unit]'.
+        x_label (str, optional): label for the x axis. Defaults to 'Energy [energy_unit]'.
+        y_label (str, optional): label for the y axis. Defaults to 'Intensity [intensity_unit]'.
         legend_title (str, optional): title for the legend. Defaults to ''.
         which_fit (str, optional): which_fit options: 'single' will force a single pl fit to the data
 		  			'double' will force a double pl fit to the data but ONLY if the break point is within the energy range otherwise a sigle pl fit will be produced instead
@@ -74,13 +77,25 @@ def run_the_fit(path, data, save, use_filename_as_title = False, channels_to_exc
     if use_filename_as_title:
         plot_title = file_name.replace("_", " ")
 
-    # in make the fit we have two paths. one for pickle files (deleted from here) and path2 to save the fit variables. Needs to be updated in the future
-
+    
     name_string = ''
     if use_filename_as_title == False:
         name_string = plot_title.replace(" ", "_")
 
-    fit_var_path = folder_path+'/'+file_name+'_'+name_string+'_fit-result-variables_'+which_fit+'.csv'
+    def build_path(suffix, ext):
+        """<folder>/<file_name>_<name_string>_<suffix>_<which_fit><ext>"""
+        parts = [p for p in (file_name, name_string, suffix, which_fit) if p]
+        return os.path.join(folder_path, "_".join(parts) + ext)
+        
+    # Always written, because the results are read back from it below.
+    fit_var_path = build_path("fit-result-variables", ".csv")
+
+    # Extra outputs, only written if save=True.
+    fit_var_raw_path = build_path("fit-result-variables-raw", ".csv") if save else None
+    pickle_path = build_path("pickle", ".p") if save else None
+    plot_path = build_path("fit-plot", ".png")
+
+
     xerr = None
     # TODO: update!
     # The spectra tool returns not anymore a single error column for energy, but two columns: E_err_minus and E_err_plus.
@@ -126,8 +141,8 @@ def run_the_fit(path, data, save, use_filename_as_title = False, channels_to_exc
                                alpha_guess=alpha_guess, beta_guess = beta_guess, break_low_guess=break_guess_low, 
                                break_high_guess = break_guess_high, cut_guess = cut_guess, I0_guess = I0_guess, E_0 = E_0,
                                exponent_guess = exponent_guess, use_random = use_random, iterations = iterations, 
-                               path = None, path2 = fit_var_path, detailed_legend = legend_details, criterion = criterion)
-
+                               path = pickle_path, path2 = fit_var_path, path3 = fit_var_raw_path,
+                               detailed_legend = legend_details, criterion = criterion)
 
     ax.errorbar(x_data, y_data, xerr = xerr, yerr=y_err, marker='o', markersize= 3 , linestyle='', color='red', alpha = 0.5, label=data_label_for_legend, zorder = -1)
     if channels_to_exclude != None:
@@ -161,8 +176,7 @@ def run_the_fit(path, data, save, use_filename_as_title = False, channels_to_exc
     plt.xlabel(x_label)
     
     if save:
-        plt.savefig(folder_path+'/'+file_name+'_'+name_string+'_fit-plot_'+which_fit+'.png', dpi=300)
-        
+        plt.savefig(plot_path, dpi=300)    
 
     plt.show()
 
